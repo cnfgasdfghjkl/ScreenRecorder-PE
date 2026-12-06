@@ -11,20 +11,43 @@ import java.nio.ByteBuffer;
 import java.nio.ShortBuffer;
 
 /**
- * PE 方案核心：拦截 OpenAL 的 alBufferData。
- * Minecraft 所有音效/音乐都通过此方法把解码后的 PCM 数据送进 OpenAL。
- * 在同一 JVM 内直接拿到这份数据，按提交时间混合成 WAV，
- * 从而录到"游戏内部声音"，完全绕开 Android 的系统音频隔离。
+ * PE 游戏音频采集 v2：
+ * - alBufferData：缓存 PCM（数据上传，尚未播放）
+ * - alSourcei(AL_BUFFER)：记录 source 绑定的 buffer
+ * - alSourcePlay：真正发声时刻，把 buffer 数据放到时间轴
+ * 这样声音时序正确，不再堆在加载瞬间产生"马赛克噪音"。
  */
 @Mixin(AL10.class)
 public class OpenALMixin {
     @Inject(method = "alBufferData(IILjava/nio/ShortBuffer;I)V", at = @At("HEAD"))
-    private static void onShort(int buffer, int format, ShortBuffer data, int freq, CallbackInfo ci) {
-        GameAudioCapture.INSTANCE.capture(data, format, freq);
+    private static void onBufShort(int buffer, int format, ShortBuffer data, int freq, CallbackInfo ci) {
+        if (data == null) return;
+        int n = data.remaining();
+        short[] pcm = new short[n];
+        data.get(pcm);
+        data.position(data.position() - n);
+        GameAudioCapture.INSTANCE.onBufferData(buffer, pcm, format, freq);
     }
 
     @Inject(method = "alBufferData(IILjava/nio/ByteBuffer;I)V", at = @At("HEAD"))
-    private static void onByte(int buffer, int format, ByteBuffer data, int freq, CallbackInfo ci) {
-        GameAudioCapture.INSTANCE.capture(data, format, freq);
+    private static void onBufByte(int buffer, int format, ByteBuffer data, int freq, CallbackInfo ci) {
+        if (data == null) return;
+        int n = data.remaining();
+        byte[] bytes = new byte[n];
+        data.get(bytes);
+        data.position(data.position() - n);
+        short[] pcm = new short[n / 2];
+        java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm);
+        GameAudioCapture.INSTANCE.onBufferData(buffer, pcm, format, freq);
+    }
+
+    @Inject(method = "alSourcei(III)V", at = @At("HEAD"))
+    private static void onSourceI(int source, int param, int value, CallbackInfo ci) {
+        GameAudioCapture.INSTANCE.onSourceBuffer(source, param, value);
+    }
+
+    @Inject(method = "alSourcePlay(I)V", at = @At("HEAD"))
+    private static void onPlay(int source, CallbackInfo ci) {
+        GameAudioCapture.INSTANCE.onSourcePlay(source);
     }
 }
