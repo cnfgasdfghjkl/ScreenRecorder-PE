@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "screenrecorder",
+  "version": "${version}",
+  "name": "Screen Recorder (PE)",
+  "description": "PE (Pojav/FCL) edition: native microphone recording via Android AAudio. N to record, Ctrl+N for settings.",
+  "authors": [
+    "FG"
+  ],
+  "license": "GPL-3.0",
+  "icon": "assets/screenrecorder/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.fg.screenrecorder.ScreenRecorderMod"
+    ],
+    "modmenu": [
+      "com.fg.screenrecorder.ModMenuIntegration"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
+  },
+  "mixins": [
+    "screenrecorder.mixins.json"
+  ]
+}
