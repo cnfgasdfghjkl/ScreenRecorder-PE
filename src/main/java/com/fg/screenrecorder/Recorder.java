@@ -211,18 +211,15 @@ public class Recorder {
             return false;
         }
 
-        // PE 版：麦克风走 Android AAudio（JNI），ffmpeg 只编码视频
+        // PE 版：通过 Mixin 拦截 OpenAL 的 alBufferData 直接录游戏声音，ffmpeg 只编码视频
         AudioSetup audio = new AudioSetup();   // 强制无 ffmpeg 音频输入
         peMic = false;
-        if (config.isRecordMic() && MicCapture.available()) {
-            micWav = new File(screenshotsDir, "mic_" + timestamp + ".wav");
-            peMic = MicCapture.start(micWav, 44100, 1);
-            if (peMic) { this.micEnabled = true; this.warning = ""; }
-        }
-        if (config.isRecordAudio() && !peMic) {
-            // 游戏声音在安卓上录不到（系统限制），提示
-            this.audioEnabled = false;
-            this.warning = I18n.gameAudioUnavailablePE();
+        if (config.isRecordAudio()) {
+            GameAudioCapture.INSTANCE.start();
+            peMic = true;   // 复用此标记表示"有独立音轨"
+            micWav = new File(screenshotsDir, "gameaudio_" + timestamp + ".wav");
+            this.audioEnabled = true;
+            this.warning = "";
         }
 
         try {
@@ -319,15 +316,15 @@ public class Recorder {
         } catch (Exception e) {
             e.printStackTrace();
         }
-        // PE: 停止 AAudio 录音，并把 WAV 合成进 MP4
+        // PE: 停止 OpenAL 捕获，并把游戏声音 WAV 合成进 MP4
         if (peMic) {
-            long bytes = MicCapture.stop();
+            File wav = GameAudioCapture.INSTANCE.stop(micWav);
             peMic = false;
-            if (micWav != null && bytes > 0) {
-                File finalFile = muxAudio(outputFile, micWav);
-                if (finalFile != null) { outputFile.delete(); micWav.delete(); return finalFile; }
+            if (wav != null && wav.length() > 44) {
+                File finalFile = muxAudio(outputFile, wav);
+                if (finalFile != null) { outputFile.delete(); wav.delete(); return finalFile; }
             }
-            if (micWav != null) micWav.delete();
+            if (wav != null) wav.delete();
         }
         return outputFile;
     }
