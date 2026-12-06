@@ -20,6 +20,7 @@ public final class GameAudioCapture {
     private volatile boolean recording = false;
     private long startNanos;
     private byte[] track;              // 交织立体声 16bit LE
+    private float[] lBuf, rBuf;        // 浮点累加缓冲(避免环绕)
     private int trackFrames;           // 已分配帧数
     private int usedFrames;            // 实际使用到的帧
 
@@ -31,6 +32,7 @@ public final class GameAudioCapture {
         synchronized (this) {
             trackFrames = 60 * RATE;              // 初始60秒
             track = new byte[trackFrames * 4];
+            lBuf = new float[trackFrames]; rBuf = new float[trackFrames];
             usedFrames = 0; calls = 0;
             formatCounts.clear(); freqCounts.clear();
             startNanos = System.nanoTime();
@@ -70,7 +72,7 @@ public final class GameAudioCapture {
                 l = pcm[src];
                 r = (ch == 2 && src + 1 < pcm.length) ? pcm[src+1] : l;
             }
-            out[i*2] = (short) l; out[i*2+1] = (short) r;
+            out[i*2] = (short) (l * 0.4); out[i*2+1] = (short) (r * 0.4);
         }
 
         // 这次发声在音轨中的起始帧 = alBufferData 调用的真实时刻
@@ -86,10 +88,9 @@ public final class GameAudioCapture {
             for (int i = 0; i < frames; i++) {
                 int pos = (startFrame + i) * 4;
                 if (pos + 3 >= track.length) break;
-                int l = get16(track, pos) + out[i*2];
-                int r = get16(track, pos + 2) + out[i*2+1];
-                put16(track, pos, (short) clamp(l));
-                put16(track, pos + 2, (short) clamp(r));
+                int idx = startFrame + i;
+                lBuf[idx] += out[i*2] / 32768.0f;
+                rBuf[idx] += out[i*2+1] / 32768.0f;
             }
             usedFrames = Math.max(usedFrames, startFrame + frames);
         }
@@ -100,10 +101,20 @@ public final class GameAudioCapture {
         int newFrames = Math.min(MAX_FRAMES, Math.max(needFrames, trackFrames * 2));
         byte[] nt = new byte[newFrames * 4];
         System.arraycopy(track, 0, nt, 0, track.length);
-        track = nt; trackFrames = newFrames;
+        track = nt;
+        float[] nl = new float[newFrames], nr = new float[newFrames];
+        System.arraycopy(lBuf, 0, nl, 0, lBuf.length);
+        System.arraycopy(rBuf, 0, nr, 0, rBuf.length);
+        lBuf = nl; rBuf = nr; trackFrames = newFrames;
     }
 
     private static int clamp(int v) { return Math.max(-32768, Math.min(32767, v)); }
+    /** 软限幅：超过 0.7 幅度后平滑压缩，避免多个音效叠加时爆音 */
+    private static short softClipF(float v) {
+        float a = Math.abs(v);
+        float y = a > 0.7f ? (float)Math.signum(v) * (0.7f + 0.3f * (float)Math.tanh((a - 0.7f) / 0.3f)) : v;
+        return (short) (y * 32767);
+    }
     private static int get16(byte[] b, int p) { return (b[p] & 0xff) | ((b[p+1] & 0xff) << 8); }
     private static void put16(byte[] b, int p, short v) { b[p]=(byte)v; b[p+1]=(byte)(v>>8); }
 
@@ -114,7 +125,11 @@ public final class GameAudioCapture {
                 int frames = Math.min(usedFrames, (int) (((System.nanoTime() - startNanos) / 1e9) * RATE) + 1);
                 if (frames <= 0 || track == null) { debug(out, 0, frames); return null; }
                 byte[] data = new byte[frames * 4];
-                System.arraycopy(track, 0, data, 0, Math.min(data.length, track.length));
+                for (int i = 0; i < frames; i++) {
+                    short l = softClipF(lBuf[i]), r = softClipF(rBuf[i]);
+                    data[i*4]=(byte)l; data[i*4+1]=(byte)(l>>8);
+                    data[i*4+2]=(byte)r; data[i*4+3]=(byte)(r>>8);
+                }
                 writeWav(out, data);
                 debug(out, data.length, frames);
                 return out;
